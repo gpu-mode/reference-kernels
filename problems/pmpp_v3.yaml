@@ -1,0 +1,71 @@
+name: pmpp_v3 Practice Problems
+# when does this end (individual problems might close earlier)
+deadline: ""
+# A description for this particular competition
+description: ""
+# the list of problems
+problems:
+  - directory: pmpp_v3/conv2d_py
+    name: conv2d_v3
+    deadline: "2100-12-31"
+    gpus:
+      - B200
+      - H100
+      - A100
+      - L4
+  - directory: pmpp_v3/grayscale_py
+    name: grayscale_v3
+    deadline: "2100-12-31"
+    gpus:
+      - B200
+      - H100
+      - A100
+      - L4
+  - directory: pmpp_v3/histogram_py
+    name: histogram_v3
+    deadline: "2100-12-31"
+    gpus:
+      - B200
+      - H100
+      - A100
+      - L4
+  - directory: pmpp_v3/matmul_py
+    name: matmul_v3
+    deadline: "2100-12-31"
+    gpus:
+      - B200
+      - H100
+      - A100
+      - L4
+  - directory: pmpp_v3/prefixsum_py
+    name: prefixsum_v3
+    deadline: "2100-12-31"
+    gpus:
+      - B200
+      - H100
+      - A100
+      - L4
+  - directory: pmpp_v3/sort_py
+    name: sort_v3
+    deadline: "2100-12-31"
+    gpus:
+      - B200
+      - H100
+      - A100
+      - L4
+  - directory: pmpp_v3/vectoradd_py
+    name: vectoradd_v3
+    deadline: "2100-12-31"
+    gpus:
+      - B200
+      - H100
+      - A100
+      - L4
+  - directory: pmpp_v3/vectorsum_py
+    name: vectorsum_v3
+    deadline: "2100-12-31"
+    gpus:
+      - B200
+      - H100
+      - A100
+      - L4
