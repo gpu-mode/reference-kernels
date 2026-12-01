@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 import torch
 
-ROOT = Path(__file__).resolve().parents[2] / "problems" / "pmpp_v2"
+PROBLEM_SETS = ("pmpp_v2", "pmpp_v3")
 PROBLEMS = (
     "sort",
     "prefixsum",
@@ -28,16 +28,21 @@ def load_module(name, path):
 
 
 @pytest.fixture
-def load_problem():
-    utils = load_module("pmpp_test_utils", ROOT / "utils.py")
+def load_problem(problem_root):
+    utils = load_module("pmpp_test_utils", problem_root / "utils.py")
 
     def load(name):
-        folder = ROOT / f"{name}_py"
+        folder = problem_root / f"{name}_py"
         task = load_module(f"pmpp_test_{name}_task", folder / "task.py")
         with patch.dict(sys.modules, {"task": task, "utils": utils}):
             return load_module(f"pmpp_test_{name}_reference", folder / "reference.py")
 
     return load
+
+
+@pytest.fixture(params=PROBLEM_SETS)
+def problem_root(request):
+    return Path(__file__).resolve().parents[2] / "problems" / request.param
 
 
 @pytest.fixture

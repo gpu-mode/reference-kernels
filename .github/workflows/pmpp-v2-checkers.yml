@@ -1,15 +1,21 @@
-name: PMPP v2 checker regression tests
+name: PMPP v2 and v3 checker regression tests
 
 on:
   pull_request:
     paths:
       - "problems/pmpp_v2/**"
+      - "problems/pmpp_v3/**"
+      - "problems/pmpp_v2.yaml"
+      - "problems/pmpp_v3.yaml"
       - "tests/pmpp_v2/**"
       - ".github/workflows/pmpp-v2-checkers.yml"
   push:
     branches: [main]
     paths:
       - "problems/pmpp_v2/**"
+      - "problems/pmpp_v3/**"
+      - "problems/pmpp_v2.yaml"
+      - "problems/pmpp_v3.yaml"
       - "tests/pmpp_v2/**"
       - ".github/workflows/pmpp-v2-checkers.yml"
 

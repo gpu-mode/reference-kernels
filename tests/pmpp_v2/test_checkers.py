@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 import yaml
-from conftest import PROBLEMS, ROOT
+from conftest import PROBLEMS
 
 
 @pytest.mark.parametrize("problem", PROBLEMS)
@@ -148,9 +148,11 @@ def test_prefix_sum_tolerance_tracks_input_energy(load_problem):
 
 
 @pytest.mark.parametrize("problem", ("sort", "prefixsum"))
-def test_all_configured_cases_generate_and_reference_passes(problem, load_problem):
+def test_all_configured_cases_generate_and_reference_passes(
+    problem, load_problem, problem_root
+):
     ref = load_problem(problem)
-    task = yaml.safe_load((ROOT / f"{problem}_py" / "task.yml").read_text())
+    task = yaml.safe_load((problem_root / f"{problem}_py" / "task.yml").read_text())
     for case in task["tests"]:
         data = ref.generate_input(**case, device="cpu")
         expected = ref.ref_kernel(data).clone()

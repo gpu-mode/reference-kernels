@@ -5,7 +5,7 @@ This repo holds reference kernels for the KernelBot which hosts regular competit
 You can see what's going on [gpumode.com](https://www.gpumode.com/)
 
 ## Competitions
-1. [PMPP practice problems](https://github.com/gpu-mode/reference-kernels/tree/main/problems/pmpp_v2)
+1. [PMPP v3 practice problems](problems/pmpp_v3) ([v2 archive](problems/pmpp_v2))
 2. [AMD $100K kernel competition](problems/amd)
 3. [BioML kernels](problems/bioml)
 4. [AMD $100K distributed kernel competition](problems/amd_distributed)
