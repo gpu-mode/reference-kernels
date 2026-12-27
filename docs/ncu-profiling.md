@@ -1,14 +1,16 @@
 # Adding Nsight Compute support to a problem
 
+> **Note:** Hosted Nsight Compute (NCU) profiling on Modal GPUs (`T4`, `L4`, `L4x4`, `A100`, `H100`, `B200`) is currently disabled in KernelBot. This guide still applies to non-Modal NVIDIA runners (such as GitHub NVIDIA runners via `--mode profile`), explicit Brev profiling (`--profile-brev`), and local `ncu` runs.
+
 Nsight Compute (NCU) collects NVIDIA GPU hardware counters. To support it, a
 problem's evaluator must implement `profile` mode and launch the submitted
 kernel inside an NVTX push/pop range named exactly `custom_kernel`. Merely
 accepting `profile` and running `torch.profiler` is insufficient.
 
-This guide describes the Python evaluator contract used by KernelBot and
-[popcorn-cli](https://github.com/gpu-mode/popcorn-cli). It applies to a single
-NVIDIA GPU; AMD profiling requires a different profiler, and the current NCU
-runner does not support multi-GPU tasks.
+This guide describes the Python evaluator contract used by KernelBot's non-Modal
+NVIDIA runners and [popcorn-cli](https://github.com/gpu-mode/popcorn-cli). It
+applies to a single NVIDIA GPU; AMD profiling uses `rocprofv3`, and NCU does
+not support multi-GPU tasks.
 
 ## Choose an evaluator and benchmark shapes
 
@@ -26,7 +28,7 @@ at least one representative entry under `benchmarks`. See the
 [QR v2 task definition](../problems/linalg/qr_v2/task.yml).
 
 KernelBot profiles `benchmarks`, not `tests`: it launches a separate evaluator
-run for each benchmark entry. With the profiling command, `--benchmark-index N`
+run for each benchmark entry. With `--profile-brev`, `--benchmark-index N`
 selects the zero-based `benchmarks[N]`; omitting it profiles every benchmark
 entry. The evaluator reads the benchmark specification file supplied by the
 runner. Do not hardcode a shape or import a separate shape list for profiling.
@@ -80,7 +82,7 @@ inputs, and synchronize before entering the range.
 
 If the evaluator uses worker processes, define the worker at module scope and
 use the existing pool. The runner must use `--target-processes all` to capture
-kernels launched in those children; the hosted NCU runner already does this.
+kernels launched in those children; KernelBot's NCU runner already does this.
 
 ## Dispatch and report profile results
 
@@ -126,76 +128,84 @@ resources. An NCU-only profile path, like QR v2's, can call its worker directly.
 
 ## Validate on a real GPU
 
-Use a popcorn-cli build that exposes `submit --profile`; check `popcorn submit
---help` or see the [CLI profiling guide](https://github.com/gpu-mode/popcorn-cli/blob/main/docs/profiling.md).
-`--profile` submits through the normal authenticated GPU Mode API. Users do
-not need a compute-provider SDK, account, or token. `--profile-brev` explicitly
-selects the separate Brev service; there is no automatic provider switch on failure.
+Hosted Modal NCU profiling is currently disabled in KernelBot. Validate a new
+problem's NCU path on a non-Modal NVIDIA GPU using one of:
 
-Register with Popcorn, then profile a known-correct starter submission:
+- **GitHub NVIDIA runner (`--mode profile`)** for leaderboards configured on a
+  non-Modal NVIDIA GPU (for example `B200_Nebius`):
 
-```bash
-popcorn register discord
-popcorn submit submission.py --leaderboard YOUR_LEADERBOARD --gpu B200 \
-  --profile --benchmark-index 0
-```
+  ```bash
+  popcorn submit submission.py --leaderboard YOUR_LEADERBOARD \
+    --gpu B200_Nebius --mode profile --no-tui
+  ```
 
-Use a GPU declared by the problem. Check all of the following before claiming
-the new problem supports NCU:
+- **Explicit Brev profiler (`--profile-brev`)** when a Brev profiler endpoint is
+  configured (`POPCORN_BREV_PROFILER_URL` or `BREV_PROFILER_URL`; see the
+  [CLI profiling guide](https://github.com/gpu-mode/popcorn-cli/blob/main/docs/profiling.md)):
+
+  ```bash
+  popcorn submit submission.py --leaderboard YOUR_LEADERBOARD \
+    --profile-brev --benchmark-index 0 --no-tui
+  ```
+
+- **Local `ncu`** on an NVIDIA GPU machine with `POPCORN_NCU=1` and a
+  `POPCORN_FD` pipe/fd (evaluators exit with code 111 if `POPCORN_FD` is unset):
+
+  ```bash
+  POPCORN_NCU=1 POPCORN_FD=3 ncu --set full --target-processes all \
+    --nvtx --nvtx-include 'custom_kernel/' --import-source 1 \
+    --launch-count 10 --cache-control all --clock-control none \
+    --replay-mode kernel --force-overwrite --export profile.ncu-rep \
+    -- python3 eval.py profile benchmarks.txt 3>&1
+  ncu --import profile.ncu-rep --page details > ncu-details.txt
+  ncu --import profile.ncu-rep --page details --csv > ncu-details.csv
+  ```
+
+Check all of the following before claiming the new problem supports NCU:
 
 1. The run resolves the intended problem directory and benchmark specification.
-2. A nonempty `.ncu-rep` is saved and can be reopened by NCU.
+2. A nonempty `.ncu-rep` is saved and can be reopened by NCU (`--mode profile`
+   saves a `profile_*.zip` archive containing `profile.ncu-rep`,
+   `ncu-details.txt`, and `ncu-details.csv`; `--profile-brev` extracts them).
 3. `ncu-details.txt` or `ncu-details.csv` names the intended submitted kernel and
    contains actual counter values. A successful process exit or an empty zip is
    not proof of capture.
-4. A second, different benchmark index captures the corresponding shape. Check
-   the remaining shapes as appropriate for the task; one small shape does not
-   establish coverage for all workloads.
+4. A second, different benchmark shape captures cleanly. Check the remaining
+   shapes as appropriate for the task; one small shape does not establish
+   coverage for all workloads.
 5. Normal `test` and `benchmark` modes still work after evaluator changes.
 
-The default capture limit is 10 kernel launches per benchmark. To reach a late
-kernel, increase `--ncu-launch-count` or select it explicitly:
-
-```bash
-popcorn submit submission.py --leaderboard YOUR_LEADERBOARD --gpu B200 \
-  --profile --benchmark-index 0 \
-  --ncu-kernel-name 'regex:your_kernel' --ncu-kernel-name-base demangled \
-  --ncu-launch-count 1
-```
+The default capture limit is 10 kernel launches per benchmark. With
+`--profile-brev` (against a Brev endpoint advertising request capture options),
+target a specific kernel or raise the launch count with `--ncu-kernel-name`,
+`--ncu-kernel-name-base`, and `--ncu-launch-count`. For local `ncu` runs, pass
+native `--kernel-name`, `--kernel-name-base`, and `--launch-count` flags
+directly.
 
 A filter that matches no launched kernels cannot produce a useful profile.
 `--set full` requests a broad metric set but does not guarantee that every
-metric exists or has data on every GPU. The hosted NCU runner leaves GPU clocks
-unchanged, so use the normal benchmark path for latency comparisons.
+metric exists or has data on every GPU. NCU leaves GPU clocks unchanged with
+`--clock-control none`, so use the normal benchmark path for latency
+comparisons.
 
 ## Record source provenance
 
-The hosted profiler runs the task/evaluator synced into KernelBot's leaderboard
-configuration. Editing a local `eval.py` or setting a client-side repository ref
-does not update that configuration. Publish the problem revision and have an
-operator sync it through the normal KernelBot problem-update workflow before
-validating the hosted profile.
+Remote runners execute their synced `reference-kernels` revision, not your local
+checkout. Publish the problem revision and have an operator sync it before
+validating on a remote runner (Brev uses its own deployed checkout and must be
+refreshed separately).
 
-The CLI saves the leaderboard, GPU, selected shapes, capture options, and a
-SHA-256 digest of the evaluation configuration in `manifest.json`. This digest
-identifies evaluated content, not a repository commit. Record the synced
-reference-kernels commit separately in the problem PR or operator validation
-record. Brev has its own deployed checkout and must be refreshed separately.
-
-In the problem PR, record the resolved problem directory, reference-kernels
+In the problem PR, record the resolved problem directory, `reference-kernels`
 commit, GPU, benchmark indices tested, kernel filter/launch limit, and observed
-artifacts. For example, the NCU GPU integration was verified against
-`problems/linalg/qr_v2`, benchmark 0, on B200 at reference-kernels
-`51e22db671d36c1c76091c43c36a44546ba324a1`. That is evidence for that run, not a
-claim that every problem in this repository already supports NCU.
+artifacts.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
-| `profile` mode is rejected | Add real profile dispatch in the evaluator selected by `task.yml`. |
+| `profile` mode is rejected | Confirm the target GPU is not a Modal GPU (Modal NCU profiling is disabled) and add real profile dispatch in the evaluator selected by `task.yml`. |
 | No kernels captured | Check the exact NVTX push/pop range name, matching kernel filter, and child-process capture. |
 | Only setup kernels appear | Move generation, cloning, and reference work outside the range; select the intended kernel or expand the launch limit. |
 | Profiling initialization fails | Ensure the NCU path does not also start PyTorch's profiler; inspect the NCU version and driver/runtime errors. |
-| Wrong shape or missing recent evaluator changes | Inspect `manifest.json` and the operator's synced source revision; local edits are not automatically uploaded. |
+| Wrong shape or missing recent evaluator changes | Verify the synced `reference-kernels` revision on the runner; local edits are not automatically uploaded. |
 | Timeout | Start with one shape and a bounded kernel capture; NCU replay can be much slower than a normal benchmark. |
