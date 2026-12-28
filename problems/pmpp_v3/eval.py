@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import torch.cuda
+from torch.cuda.nvtx import range as nvtx_range
 
 from utils import set_seed, clear_l2_cache
 try:
@@ -297,29 +298,65 @@ def run_benchmarking(logger: PopcornOutput, pool: multiprocessing.Pool, tests: l
         return 112
 
 
-def run_single_profile(test: TestCase) -> str:
-    """
-    Runs a single test case. Do not call directly
-    """
+def _run_single_profile_torch(test: TestCase) -> str:
     from submission import custom_kernel
-    from torch.profiler import profile, record_function, ProfilerActivity
-    data = generate_input(**test.args)
-    torch.cuda.synchronize()
+    from torch.profiler import profile, ProfilerActivity
 
-    with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as prof:
-        submission_output = custom_kernel(_clone_data(data))
+    with nvtx_range("generate input"):
+        data = generate_input(**test.args)
         torch.cuda.synchronize()
+
+    cloned = _clone_data(data)
+    torch.cuda.synchronize()
+    with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as prof:
+        with nvtx_range("custom_kernel"):
+            custom_kernel(cloned)
+            torch.cuda.synchronize()
     return prof.key_averages().table(sort_by="self_cuda_time_total", row_limit=20)
 
 
-def run_profiling(logger: PopcornOutput, tests: list[TestCase]):
+def _run_single_profile_ncu(test: TestCase) -> tuple[bool, str]:
+    """Warm up outside the runner's NVTX filter, then capture one submission call."""
+    from submission import custom_kernel
+
+    with nvtx_range("generate input"):
+        data = generate_input(**test.args)
+        torch.cuda.synchronize()
+
+    custom_kernel(_clone_data(data))
+    torch.cuda.synchronize()
+
+    cloned = _clone_data(data)
+    torch.cuda.synchronize()
+    with nvtx_range("custom_kernel"):
+        output = custom_kernel(cloned)
+        torch.cuda.synchronize()
+
+    return check_implementation(data, output)
+
+
+def run_profiling(
+    logger: PopcornOutput, pool: multiprocessing.Pool, tests: list[TestCase]
+) -> int:
+    use_ncu = os.environ.get("POPCORN_NCU") == "1"
     logger.log("benchmark-count", len(tests))
+    passed = True
     for idx, test in enumerate(tests):
         logger.log(f"benchmark.{idx}.spec", test.spec)
-        report = run_single_profile(test)
-        logger.log(f"benchmark.{idx}.report", base64.b64encode(report.encode("utf-8"), b"+*").decode("utf-8"))
-    logger.log("check", "pass")
-    return 0
+        if use_ncu:
+            good, message = pool.apply(_run_single_profile_ncu, (test,))
+            logger.log(f"benchmark.{idx}.status", "pass" if good else "fail")
+            if not good:
+                logger.log(f"benchmark.{idx}.error", message)
+                passed = False
+        else:
+            report = pool.apply(_run_single_profile_torch, (test,))
+            logger.log(
+                f"benchmark.{idx}.report",
+                base64.b64encode(report.encode("utf-8"), b"+*").decode("utf-8"),
+            )
+    logger.log("check", "pass" if passed else "fail")
+    return 0 if passed else 112
 
 
 def main():
@@ -365,7 +402,7 @@ def main():
 
                 logger.log("check", "pass" if passed else "fail")
             elif mode == "profile":
-                run_profiling(logger, tests)
+                return run_profiling(logger, pool, tests)
             else:
                 # TODO: Implement script mode
                 return 2
