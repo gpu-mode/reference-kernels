@@ -8,6 +8,7 @@ on:
       - "problems/pmpp_v2.yaml"
       - "problems/pmpp_v3.yaml"
       - "tests/pmpp_v2/**"
+      - "tests/pmpp_v3/**"
       - ".github/workflows/pmpp-v2-checkers.yml"
   push:
     branches: [main]
@@ -17,6 +18,7 @@ on:
       - "problems/pmpp_v2.yaml"
       - "problems/pmpp_v3.yaml"
       - "tests/pmpp_v2/**"
+      - "tests/pmpp_v3/**"
       - ".github/workflows/pmpp-v2-checkers.yml"
 
 permissions:
@@ -33,4 +35,4 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install numpy pytest pyyaml
-      - run: python -m pytest -q tests/pmpp_v2
+      - run: python -m pytest -q tests/pmpp_v2 tests/pmpp_v3
