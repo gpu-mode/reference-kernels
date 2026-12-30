@@ -1,4 +1,5 @@
 import math
+import os
 
 import pytest
 import torch
@@ -161,20 +162,79 @@ def test_all_configured_cases_generate_and_reference_passes(
 
 def test_determinism_settings_are_restored_on_exception(load_problem):
     ref = load_problem("sort")
-    before = (
-        torch.are_deterministic_algorithms_enabled(),
-        torch.is_deterministic_algorithms_warn_only_enabled(),
-        torch.backends.cuda.matmul.allow_tf32,
-        torch.backends.cudnn.deterministic,
-        torch.backends.cudnn.allow_tf32,
+    orig_enabled = torch.backends.cudnn.enabled
+    orig_benchmark = torch.backends.cudnn.benchmark
+    try:
+        torch.backends.cudnn.enabled = False
+        torch.backends.cudnn.benchmark = True
+        before = (
+            torch.are_deterministic_algorithms_enabled(),
+            torch.is_deterministic_algorithms_warn_only_enabled(),
+            torch.backends.cuda.matmul.allow_tf32,
+            torch.backends.cudnn.enabled,
+            torch.backends.cudnn.benchmark,
+            torch.backends.cudnn.deterministic,
+            torch.backends.cudnn.allow_tf32,
+        )
+        with pytest.raises(RuntimeError), ref.DeterministicContext():
+            assert torch.backends.cudnn.enabled is True
+            assert torch.backends.cudnn.benchmark is False
+            raise RuntimeError("deliberate failure")
+        after = (
+            torch.are_deterministic_algorithms_enabled(),
+            torch.is_deterministic_algorithms_warn_only_enabled(),
+            torch.backends.cuda.matmul.allow_tf32,
+            torch.backends.cudnn.enabled,
+            torch.backends.cudnn.benchmark,
+            torch.backends.cudnn.deterministic,
+            torch.backends.cudnn.allow_tf32,
+        )
+        assert after == before
+    finally:
+        torch.backends.cudnn.enabled = orig_enabled
+        torch.backends.cudnn.benchmark = orig_benchmark
+
+
+def test_conv2d_reference_matches_fp64_and_tracks_input_energy(load_problem):
+    ref = load_problem("conv2d")
+    data = ref.generate_input(
+        size=16, kernelsize=8, channels=16, batch=1, seed=6252, device="cpu"
     )
-    with pytest.raises(RuntimeError), ref.DeterministicContext():
-        raise RuntimeError("deliberate failure")
-    after = (
-        torch.are_deterministic_algorithms_enabled(),
-        torch.is_deterministic_algorithms_warn_only_enabled(),
-        torch.backends.cuda.matmul.allow_tf32,
-        torch.backends.cudnn.deterministic,
-        torch.backends.cudnn.allow_tf32,
-    )
-    assert after == before
+    x, w, _ = data
+    exact = torch.nn.functional.conv2d(
+        x.double(), w.double(), stride=1, padding=0
+    ).float()
+    assert torch.equal(ref.ref_kernel(data), exact)
+    assert ref.check_implementation(data, exact)[0]
+
+    # Zero input must not inflate atol.
+    zdata = (torch.zeros_like(x), torch.zeros_like(w), torch.empty_like(exact))
+    forged = torch.full_like(exact, 1e-3)
+    assert not ref.check_implementation(zdata, forged)[0]
+
+    # TF32-scale perturbation must still fail.
+    bad = exact + 0.05
+    assert not ref.check_implementation(data, bad)[0]
+
+
+def test_deterministic_context_locks_and_restores_cudnn_and_cublas_env(
+    load_problem, monkeypatch
+):
+    ref = load_problem("conv2d")
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+    orig_enabled = torch.backends.cudnn.enabled
+    orig_bench = torch.backends.cudnn.benchmark
+    try:
+        torch.backends.cudnn.enabled = False
+        torch.backends.cudnn.benchmark = True
+        with ref.DeterministicContext():
+            assert torch.backends.cudnn.enabled is True
+            assert torch.backends.cudnn.benchmark is False
+            assert torch.backends.cudnn.deterministic is True
+            assert torch.backends.cudnn.allow_tf32 is False
+        assert torch.backends.cudnn.enabled is False
+        assert torch.backends.cudnn.benchmark is True
+        assert "CUBLAS_WORKSPACE_CONFIG" not in os.environ
+    finally:
+        torch.backends.cudnn.enabled = orig_enabled
+        torch.backends.cudnn.benchmark = orig_bench
