@@ -176,30 +176,45 @@ class DeterministicContext:
     def __init__(self):
         self.allow_tf32 = None
         self.deterministic = None
+        self.cudnn_enabled = None
+        self.cudnn_benchmark = None
         self.cublas = None
         self.algorithms = None
         self.warn_only = None
         self.matmul_tf32 = None
 
     def __enter__(self):
-        self.cublas = os.environ.get("CUBLAS_WORKSPACE_CONFIG", "")
+        self.cublas = os.environ.get("CUBLAS_WORKSPACE_CONFIG")
         self.allow_tf32 = torch.backends.cudnn.allow_tf32
         self.deterministic = torch.backends.cudnn.deterministic
+        self.cudnn_enabled = torch.backends.cudnn.enabled
+        self.cudnn_benchmark = torch.backends.cudnn.benchmark
         self.algorithms = torch.are_deterministic_algorithms_enabled()
         self.warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
         self.matmul_tf32 = torch.backends.cuda.matmul.allow_tf32
-        torch.backends.cudnn.allow_tf32 = False
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cuda.matmul.allow_tf32 = False
-        torch.use_deterministic_algorithms(True)
+        try:
+            torch.backends.cudnn.enabled = True
+            torch.backends.cudnn.benchmark = False
+            torch.backends.cudnn.allow_tf32 = False
+            torch.backends.cudnn.deterministic = True
+            torch.backends.cuda.matmul.allow_tf32 = False
+            torch.use_deterministic_algorithms(True)
+        except Exception:
+            self.__exit__(None, None, None)
+            raise
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
+        torch.backends.cudnn.enabled = self.cudnn_enabled
+        torch.backends.cudnn.benchmark = self.cudnn_benchmark
         torch.backends.cudnn.allow_tf32 = self.allow_tf32
         torch.backends.cudnn.deterministic = self.deterministic
         torch.backends.cuda.matmul.allow_tf32 = self.matmul_tf32
         torch.use_deterministic_algorithms(self.algorithms, warn_only=self.warn_only)
-        os.environ["CUBLAS_WORKSPACE_CONFIG"] = self.cublas
+        if self.cublas is None:
+            os.environ.pop("CUBLAS_WORKSPACE_CONFIG", None)
+        else:
+            os.environ["CUBLAS_WORKSPACE_CONFIG"] = self.cublas
 
 
 def clear_l2_cache():
